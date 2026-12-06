@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Генеалогическое древо с доказательствами родства</title>
+<style>
+  :root{
+    --bg:#1f2328; --panel:#262b31; --panel2:#2d333b; --line:#3d444d;
+    --text:#e6edf3; --muted:#9aa0a6;
+    --green:#2e9e44; --yellow:#d9a400; --blue:#2f6fdb; --gray:#9aa0a6;
+    --node-w:168px; --node-h:64px;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:var(--bg);
+    color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:15px;}
+  #canvas{position:fixed;inset:0;touch-action:none;cursor:grab;overflow:hidden;background:var(--bg);}
+  #canvas.dragging{cursor:grabbing;}
+  #world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;}
+  #edges{position:absolute;left:0;top:0;overflow:visible;z-index:1;pointer-events:none;}
+  #edges .hit{pointer-events:stroke;cursor:pointer;}
+  #nodes{position:absolute;left:0;top:0;z-index:2;}
+  .node{position:absolute;width:var(--node-w);min-height:var(--node-h);
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;
+    padding:7px 10px 7px 14px;cursor:pointer;user-select:none;
+    box-shadow:0 1px 4px rgba(0,0,0,.4);transition:opacity .15s;}
+  .node .dot{position:absolute;left:6px;top:9px;width:9px;height:9px;border-radius:50%;}
+  .node .nm{font-weight:600;font-size:14px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .node .yr{font-size:12.5px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .node.dim{opacity:.15;}
+  .node.found{outline:3px solid #f5d76e;outline-offset:1px;}
+  .node.sel{outline:2px solid #79b8ff;}
+  /* тулбар */
+  #toolbar{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;gap:8px;align-items:center;
+    padding:8px 10px;background:rgba(31,35,40,.92);border-bottom:1px solid var(--line);flex-wrap:wrap;}
+  #searchWrap{position:relative;flex:1;min-width:150px;max-width:340px;}
+  #search{width:100%;padding:8px 30px 8px 10px;font-size:15px;border-radius:8px;
+    border:1px solid var(--line);background:var(--panel);color:var(--text);outline:none;}
+  #search:focus{border-color:var(--blue);}
+  #searchClear{position:absolute;right:4px;top:50%;transform:translateY(-50%);
+    background:none;border:none;color:var(--muted);font-size:17px;cursor:pointer;padding:4px 8px;display:none;}
+  .tbtn{min-width:40px;min-height:40px;padding:6px 10px;font-size:16px;border-radius:8px;
+    border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer;}
+  .tbtn:active{background:var(--panel2);}
+  #filters{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
+  #filters label{display:flex;align-items:center;gap:5px;font-size:13.5px;color:var(--text);
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px;cursor:pointer;user-select:none;}
+  #filters input{accent-color:var(--blue);width:15px;height:15px;margin:0;}
+  .sw{width:11px;height:11px;border-radius:50%;display:inline-block;}
+  /* легенда */
+  #legend{position:fixed;left:10px;bottom:10px;z-index:20;background:rgba(38,43,49,.95);
+    border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:1.75;max-width:290px;}
+  #legend .lt{font-weight:600;margin-bottom:4px;}
+  #legend .row{display:flex;align-items:center;gap:8px;}
+  #legendClose{display:none;}
+  /* плашка связи */
+  #edgeTip{position:fixed;z-index:40;display:none;max-width:330px;background:var(--panel2);
+    border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.45;
+    box-shadow:0 6px 24px rgba(0,0,0,.5);cursor:default;}
+  #edgeTip .et{font-weight:600;margin-bottom:4px;}
+  #edgeTip .es{display:inline-block;font-size:12.5px;padding:1px 8px;border-radius:10px;margin-bottom:5px;}
+  /* карточка */
+  #panel{position:fixed;top:0;right:0;bottom:0;width:420px;max-width:100%;z-index:30;
+    background:var(--panel);border-left:1px solid var(--line);transform:translateX(105%);
+    transition:transform .22s ease;display:flex;flex-direction:column;}
+  #panel.open{transform:none;}
+  #panelHead{display:flex;align-items:flex-start;gap:8px;padding:14px 14px 10px;border-bottom:1px solid var(--line);}
+  #panelHead .ttl{flex:1;font-weight:700;font-size:17px;line-height:1.3;}
+  #panelClose{min-width:44px;min-height:44px;font-size:20px;border-radius:8px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--text);cursor:pointer;}
+  #grab{display:none;}
+  #panelBody{overflow-y:auto;padding:12px 14px 30px;-webkit-overflow-scrolling:touch;}
+  .sec{margin-top:16px;}
+  .sec:first-child{margin-top:0;}
+  .sec h4{margin:0 0 7px;font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);}
+  .badge{display:inline-block;font-size:13px;padding:3px 10px;border-radius:12px;color:#fff;margin-bottom:6px;}
+  .meta{font-size:14.5px;color:var(--text);line-height:1.55;}
+  .meta .m2{color:var(--muted);}
+  .flink{display:inline-block;margin:4px 6px 0 0;padding:7px 11px;background:var(--panel2);
+    border:1px solid var(--line);border-radius:8px;font-size:14.5px;color:#79b8ff;cursor:pointer;min-height:44px;}
+  .claim{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin-bottom:8px;font-size:14.5px;line-height:1.5;}
+  .claim .cf{font-size:13px;color:var(--muted);margin-top:5px;}
+  .claim .cna{font-size:13.5px;color:#e3b341;margin-top:4px;}
+  .art{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);
+    border-radius:8px;padding:9px 11px;margin-bottom:7px;font-size:14.5px;color:var(--text);
+    cursor:pointer;line-height:1.4;min-height:44px;font-family:inherit;}
+  .art .aref{display:block;font-size:13px;color:var(--muted);margin-top:3px;}
+  .art.local{cursor:default;}
+  .thumbs{display:flex;flex-wrap:wrap;gap:8px;}
+  .thumb{width:84px;height:84px;border-radius:8px;overflow:hidden;border:1px solid var(--line);
+    cursor:pointer;background:var(--panel2);padding:0;}
+  .thumb img{width:100%;height:100%;object-fit:cover;display:block;}
+  .qlist{margin:0;padding-left:20px;font-size:14.5px;line-height:1.55;color:var(--text);}
+  .qlist li{margin-bottom:6px;}
+  .empty{color:var(--muted);font-size:14px;}
+  /* лайтбокс */
+  #lightbox{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.9);display:none;
+    flex-direction:column;align-items:center;justify-content:center;padding:14px;}
+  #lightbox.open{display:flex;}
+  #lbImg{max-width:min(96vw,1400px);max-height:74vh;object-fit:contain;border-radius:6px;}
+  #lbCap{color:#e6edf3;font-size:14.5px;line-height:1.5;margin-top:12px;max-width:min(96vw,900px);text-align:center;}
+  #lbCap .lw{display:block;color:var(--muted);font-size:13.5px;margin-top:5px;}
+  #lbNav{display:flex;gap:12px;margin-top:14px;}
+  #lbNav button,#lbClose{min-width:52px;min-height:44px;font-size:18px;border-radius:10px;
+    border:1px solid #444;background:#262b31;color:#e6edf3;cursor:pointer;padding:8px 16px;}
+  #lbClose{position:absolute;top:12px;right:12px;min-width:44px;padding:8px 12px;}
+  /* мобилка */
+  @media (max-width:768px){
+    #toolbar{padding:6px 8px;gap:6px;}
+    #searchWrap{max-width:none;min-width:120px;flex:1 1 140px;}
+    #filters{width:100%;order:3;}
+    #filters label{padding:8px 8px;font-size:13px;min-height:44px;}
+    .tbtn{min-width:44px;min-height:44px;}
+    #legendBtn{display:inline-block;}
+    #legend{display:none;left:8px;right:8px;bottom:8px;max-width:none;}
+    #legend.open{display:block;}
+    #legendClose{display:inline-block;float:right;background:none;border:1px solid var(--line);
+      border-radius:8px;color:var(--text);min-width:44px;min-height:38px;font-size:16px;cursor:pointer;}
+    #panel{top:auto;left:0;right:0;bottom:0;width:100%;height:55dvh;border-left:none;
+      border-top:1px solid var(--line);border-radius:16px 16px 0 0;transform:translateY(105%);
+      transition:transform .22s ease;}
+    #panel.open{transform:none;}
+    #panel.tall{height:100dvh;border-radius:0;}
+    #grab{display:block;width:44px;height:5px;border-radius:3px;background:var(--line);
+      margin:8px auto 2px;flex:none;cursor:grab;}
+    #panelHead{padding:4px 12px 10px;}
+    .node .nm{font-size:15px;}
+    .node .yr{font-size:13.5px;}
+  }
+  @media (min-width:769px){ #legendBtn{display:none;} }
+</style>
+</head>
+<body>
+
+<div id="canvas">
+  <div id="world">
+    <svg id="edges"></svg>
+    <div id="nodes"></div>
+  </div>
+</div>
+
+<div id="toolbar">
+  <div id="searchWrap">
+    <input id="search" type="search" placeholder="Поиск по ФИО…" autocomplete="off" spellcheck="false">
+    <button id="searchClear" title="Очистить" aria-label="Очистить">✕</button>
+  </div>
+  <button class="tbtn" id="zIn" title="Приблизить">＋</button>
+  <button class="tbtn" id="zOut" title="Отдалить">－</button>
+  <button class="tbtn" id="fit" title="Показать всё">⤢</button>
+  <button class="tbtn" id="legendBtn" title="Легенда">ℹ</button>
+  <div id="filters">
+    <label><input type="checkbox" data-g="green" checked><span class="sw" style="background:var(--green)"></span>подтверждено</label>
+    <label><input type="checkbox" data-g="yellow" checked><span class="sw" style="background:var(--yellow)"></span>один источник</label>
+    <label><input type="checkbox" data-g="blue" checked><span class="sw" style="background:var(--blue)"></span>гипотеза</label>
+    <label><input type="checkbox" data-g="gray" checked><span class="sw" style="background:var(--gray)"></span>не разобрано</label>
+  </div>
+</div>
+
+<div id="legend">
+  <button id="legendClose" aria-label="Закрыть легенду">✕</button>
+  <div class="lt">Легенда</div>
+  <div class="row"><span class="sw" style="background:var(--green)"></span>подтверждено / подтверждено независимо</div>
+  <div class="row"><span class="sw" style="background:var(--yellow)"></span>один источник</div>
+  <div class="row"><span class="sw" style="background:var(--blue)"></span>гипотеза</div>
+  <div class="row"><span class="sw" style="background:var(--gray)"></span>не разобрано / неопознан</div>
+  <div class="row" style="margin-top:6px"><svg width="34" height="10"><line x1="1" y1="5" x2="33" y2="5" stroke="#c9d1d9" stroke-width="2"/></svg>родительство</div>
+  <div class="row"><svg width="34" height="12"><line x1="1" y1="4" x2="33" y2="4" stroke="#c9d1d9" stroke-width="2"/><line x1="1" y1="9" x2="33" y2="9" stroke="#c9d1d9" stroke-width="2"/></svg>брак</div>
+  <div class="row"><svg width="34" height="10"><line x1="1" y1="5" x2="33" y2="5" stroke="#c9d1d9" stroke-width="2" stroke-dasharray="6 4"/></svg>гипотеза</div>
+</div>
+
+<div id="edgeTip"></div>
+
+<div id="panel">
+  <div id="grab"></div>
+  <div id="panelHead">
+    <div class="ttl" id="pTitle"></div>
+    <button id="panelClose" aria-label="Закрыть">✕</button>
+  </div>
+  <div id="panelBody"></div>
+</div>
+
+<div id="lightbox">
+  <button id="lbClose" aria-label="Закрыть">✕</button>
+  <img id="lbImg" alt="">
+  <div id="lbCap"></div>
+  <div id="lbNav">
+    <button id="lbPrev" aria-label="Предыдущее">←</button>
+    <button id="lbNext" aria-label="Следующее">→</button>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script>
+(function(){
+"use strict";
+var D = window.TREE_DATA;
+if(!D){document.body.innerHTML='<p style="padding:20px">data.js не загружен</p>';return;}
+
+var COLORS = {'confirmed-in-input':'#2e9e44','corroborated':'#2e9e44',
+  'single-source':'#d9a400','hypothesis':'#2f6fdb','unresolved':'#9aa0a6'};
+var STATUS_RU = {'confirmed-in-input':'подтверждено','corroborated':'подтверждено независимо',
+  'single-source':'один источник','hypothesis':'гипотеза','unresolved':'не разобрано'};
+var KIND_RU = {parent:'родительство', spouse:'брак'};
+var CONF_RU = {low:'низкая', moderate:'средняя', high:'высокая'};
+var NODE_W = 168, NODE_H = 64;
+
+function color(st){return COLORS[st]||'#9aa0a6';}
+function group(st){
+  if(st==='confirmed-in-input'||st==='corroborated')return 'green';
+  if(st==='single-source')return 'yellow';
+  if(st==='hypothesis')return 'blue';
+  return 'gray';
+}
+function statusRU(st){return STATUS_RU[st]||'нет статуса';}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function yr(p){
+  var y = p.birth||'';
+  if(p.death) y += (y?' — ':'') + p.death;
+  if(!y && p.living) y='';
+  return y;
+}
+var byId = {};
+D.persons.forEach(function(p){byId[p.id]=p;});
+
+/* ---------- рендер узлов ---------- */
+var nodesEl = document.getElementById('nodes');
+var frag = document.createDocumentFragment();
+D.persons.forEach(function(p){
+  var d = document.createElement('div');
+  d.className='node'; d.dataset.id=p.id;
+  d.style.left=(p.x-NODE_W/2)+'px'; d.style.top=(p.y-NODE_H/2)+'px';
+  d.innerHTML='<span class="dot" style="background:'+color(p.status)+'"></span>'+
+    '<div class="nm">'+esc(p.name)+'</div>'+
+    '<div class="yr">'+esc(yr(p))+'</div>';
+  frag.appendChild(d);
+});
+nodesEl.appendChild(frag);
+
+/* ---------- рендер рёбер ---------- */
+var svg = document.getElementById('edges');
+var maxX=0,maxY=0;
+D.persons.forEach(function(p){maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y);});
+svg.setAttribute('width', maxX+NODE_W+400);
+svg.setAttribute('height', maxY+NODE_H+400);
+var SVGNS='http://www.w3.org/2000/svg';
+function el(n,attrs){var e=document.createElementNS(SVGNS,n);
+  for(var k in attrs)e.setAttribute(k,attrs[k]);return e;}
+var edgeEls=[];
+D.edges.forEach(function(e){
+  var A=byId[e.a], B=byId[e.b];
+  if(!A||!B) return;
+  var ax=A.x, ay=A.y, bx=B.x, by=B.y;
+  var g=el('g',{});
+  var hyp = e.status==='hypothesis';
+  var dash = hyp ? ' stroke-dasharray="7 5"' : '';
+  var stroke = '#c9d1d9';
+  var hit;
+  if(e.kind==='spouse'){
+    g.appendChild(el('line',{x1:ax,y1:ay-3,x2:bx,y2:by-3,stroke:stroke,'stroke-width':2}));
+    g.appendChild(el('line',{x1:ax,y1:ay+3,x2:bx,y2:by+3,stroke:stroke,'stroke-width':2}));
+    hit=el('line',{x1:ax,y1:ay,x2:bx,y2:by,stroke:'transparent','stroke-width':16,class:'hit'});
+  }else{
+    g.appendChild(el('line',{x1:ax,y1:ay,x2:bx,y2:by,stroke:stroke,'stroke-width':2}));
+    hit=el('line',{x1:ax,y1:ay,x2:bx,y2:by,stroke:'transparent','stroke-width':16,class:'hit'});
+  }
+  if(hyp){ /* перерисовать видимую линию пунктиром поверх — меняем stroke-width у line выше через атрибут */
+    var vis=g.querySelector('line');
+    vis.setAttribute('stroke-dasharray','7 5');
+    var mx=(ax+bx)/2, my=(ay+by)/2;
+    var t=el('text',{x:mx,y:my-9,'text-anchor':'middle','font-size':13,fill:'#9ecbff',
+      stroke:'#1f2328','stroke-width':4,'paint-order':'stroke'});
+    t.textContent=e.label||'гипотеза';
+    g.appendChild(t);
+  }
+  hit.dataset.edge=e.id;
+  g.appendChild(hit);
+  svg.appendChild(g);
+  edgeEls.push({e:e,g:g});
+});
+
+/* ---------- трансформ мира ---------- */
+var world=document.getElementById('world'), canvas=document.getElementById('canvas');
+var tx=0, ty=0, sc=1;
+function apply(){world.style.transform='translate('+tx+'px,'+ty+'px) scale('+sc+')';}
+function fitAll(){
+  var w=canvas.clientWidth, h=canvas.clientHeight, pad=70;
+  var minX=1e9,minY=1e9; maxX=-1e9; maxY=-1e9;
+  D.persons.forEach(function(p){
+    minX=Math.min(minX,p.x-NODE_W/2); maxX=Math.max(maxX,p.x+NODE_W/2);
+    minY=Math.min(minY,p.y-NODE_H/2); maxY=Math.max(maxY,p.y+NODE_H/2);
+  });
+  var bw=maxX-minX+pad*2, bh=maxY-minY+pad*2;
+  sc=Math.min(w/bw, h/bh, 1.2);
+  if(sc<=0)sc=1;
+  tx=(w-(maxX-minX)*sc)/2 - minX*sc;
+  ty=(h-(maxY-minY)*sc)/2 - minY*sc;
+  apply();
+}
+function centerOn(p){
+  tx=canvas.clientWidth/2 - p.x*sc;
+  ty=canvas.clientHeight/2 - p.y*sc;
+  apply();
+}
+function zoomAt(f, cx, cy){
+  var ns=Math.min(3, Math.max(0.04, sc*f));
+  var k=ns/sc;
+  tx=cx-(cx-tx)*k; ty=cy-(cy-ty)*k; sc=ns; apply();
+}
+/* колесо — зум к курсору */
+canvas.addEventListener('wheel',function(ev){
+  ev.preventDefault();
+  zoomAt(ev.deltaY<0?1.12:1/1.12, ev.clientX, ev.clientY);
+},{passive:false});
+
+/* pointer events: drag-pan + pinch */
+var pts={}; var panStart=null, pinchStart=null, moved=0;
+canvas.addEventListener('pointerdown',function(ev){
+  pts[ev.pointerId]={x:ev.clientX,y:ev.clientY};
+  canvas.setPointerCapture(ev.pointerId);
+  moved=0;
+  var ids=Object.keys(pts);
+  if(ids.length===1){
+    panStart={x:ev.clientX,y:ev.clientY,tx:tx,ty:ty};
+    canvas.classList.add('dragging');
+  }else if(ids.length===2){
+    panStart=null;
+    var a=pts[ids[0]], b=pts[ids[1]];
+    pinchStart={d:Math.hypot(a.x-b.x,a.y-b.y),sc:sc,
+      cx:(a.x+b.x)/2, cy:(a.y+b.y)/2, tx:tx, ty:ty};
+  }
+});
+canvas.addEventListener('pointermove',function(ev){
+  if(!pts[ev.pointerId])return;
+  pts[ev.pointerId]={x:ev.clientX,y:ev.clientY};
+  var ids=Object.keys(pts);
+  if(ids.length===2&&pinchStart){
+    var a=pts[ids[0]], b=pts[ids[1]];
+    var d=Math.hypot(a.x-b.x,a.y-b.y);
+    if(pinchStart.d>0){
+      var ns=Math.min(3,Math.max(0.04, pinchStart.sc*(d/pinchStart.d)));
+      var k=ns/pinchStart.sc;
+      /* зум к центру двух пальцев */
+      tx=pinchStart.cx-(pinchStart.cx-pinchStart.tx)*k;
+      ty=pinchStart.cy-(pinchStart.cy-pinchStart.ty)*k;
+      /* подтянуть к текущему центру пинча */
+      var curcx=(a.x+b.x)/2, curcy=(a.y+b.y)/2;
+      tx+=curcx-pinchStart.cx; ty+=curcy-pinchStart.cy;
+      sc=ns; apply();
+    }
+  }else if(panStart){
+    tx=panStart.tx+(ev.clientX-panStart.x);
+    ty=panStart.ty+(ev.clientY-panStart.y);
+    moved=Math.max(moved, Math.abs(ev.clientX-panStart.x)+Math.abs(ev.clientY-panStart.y));
+    apply();
+  }
+});
+function endPointer(ev){
+  delete pts[ev.pointerId];
+  if(Object.keys(pts).length<2)pinchStart=null;
+  if(Object.keys(pts).length===0){panStart=null;canvas.classList.remove('dragging');}
+}
+canvas.addEventListener('pointerup',endPointer);
+canvas.addEventListener('pointercancel',endPointer);
+
+document.getElementById('zIn').onclick=function(){zoomAt(1.25,canvas.clientWidth/2,canvas.clientHeight/2);};
+document.getElementById('zOut').onclick=function(){zoomAt(1/1.25,canvas.clientWidth/2,canvas.clientHeight/2);};
+document.getElementById('fit').onclick=fitAll;
+
+/* ---------- клики по узлам / рёбрам ---------- */
+nodesEl.addEventListener('click',function(ev){
+  var n=ev.target.closest('.node');
+  if(!n||moved>8)return;
+  openCard(n.dataset.id);
+});
+var tip=document.getElementById('edgeTip');
+svg.addEventListener('click',function(ev){
+  var h=ev.target.closest('.hit');
+  if(!h||moved>8){tip.style.display='none';return;}
+  ev.stopPropagation();
+  var e=null;
+  for(var i=0;i<D.edges.length;i++) if(D.edges[i].id===h.dataset.edge) e=D.edges[i];
+  if(!e)return;
+  tip.innerHTML='<div class="et">'+esc(KIND_RU[e.kind]||e.kind)+'</div>'+
+    '<span class="es" style="background:'+color(e.status)+'">'+esc(statusRU(e.status))+'</span>'+
+    (e.confidence?'<span class="es" style="background:#2d333b">уверенность: '+esc(CONF_RU[e.confidence]||e.confidence)+'</span>':'')+
+    '<div>'+esc(e.rationale||'нет обоснования')+'</div>';
+  tip.style.display='block';
+  var x=Math.min(ev.clientX+14, window.innerWidth-350);
+  var y=Math.min(ev.clientY+14, window.innerHeight-140);
+  tip.style.left=x+'px'; tip.style.top=y+'px';
+});
+document.addEventListener('click',function(ev){
+  if(!ev.target.closest('#edgeTip')&&!ev.target.closest('.hit')) tip.style.display='none';
+});
+
+/* ---------- поиск ---------- */
+var search=document.getElementById('search'), clearBtn=document.getElementById('searchClear');
+var matches=[], mIdx=-1;
+function clearFound(){
+  document.querySelectorAll('.node.found').forEach(function(n){n.classList.remove('found');});
+}
+function runSearch(){
+  var q=search.value.trim().toLowerCase();
+  clearBtn.style.display=q?'block':'none';
+  matches=[]; mIdx=-1;
+  if(!q)return;
+  D.persons.forEach(function(p){
+    var hay=((p.name||'')+' '+(p.nameAsWritten||'')).toLowerCase();
+    if(hay.indexOf(q)>=0)matches.push(p.id);
+  });
+  matches.forEach(function(id){
+    var n=nodesEl.querySelector('.node[data-id="'+id+'"]');
+    if(n)n.classList.add('found');
+  });
+  if(matches.length)gotoMatch(0);
+}
+function gotoMatch(i){
+  if(!matches.length)return;
+  mIdx=(i+matches.length)%matches.length;
+  var p=byId[matches[mIdx]];
+  centerOn(p);
+}
+search.addEventListener('input',runSearch);
+search.addEventListener('keydown',function(ev){
+  if(ev.key==='Enter'){ev.preventDefault();gotoMatch(mIdx+(ev.shiftKey?-1:1));}
+  else if(ev.key==='ArrowDown'){ev.preventDefault();gotoMatch(mIdx+1);}
+  else if(ev.key==='ArrowUp'){ev.preventDefault();gotoMatch(mIdx-1);}
+  else if(ev.key==='Escape'){search.value='';runSearch();}
+});
+clearBtn.onclick=function(){search.value='';runSearch();search.focus();};
+
+/* ---------- фильтры ---------- */
+var on={green:true,yellow:true,blue:true,gray:true};
+function applyFilters(){
+  var dimNode={};
+  D.persons.forEach(function(p){
+    var d=!on[group(p.status)];
+    dimNode[p.id]=d;
+    var n=nodesEl.querySelector('.node[data-id="'+p.id+'"]');
+    if(n)n.classList.toggle('dim',d);
+  });
+  edgeEls.forEach(function(x){
+    var e=x.e;
+    var d=!on[group(e.status)]||dimNode[e.a]||dimNode[e.b];
+    x.g.style.opacity=d?0.15:1;
+  });
+}
+document.getElementById('filters').addEventListener('change',function(ev){
+  var g=ev.target.dataset.g;
+  if(!g)return;
+  on[g]=ev.target.checked;
+  applyFilters();
+});
+
+/* ---------- легенда ---------- */
+var legend=document.getElementById('legend');
+document.getElementById('legendBtn').onclick=function(){legend.classList.toggle('open');};
+document.getElementById('legendClose').onclick=function(){legend.classList.remove('open');};
+
+/* ---------- карточка персоны ---------- */
+var panel=document.getElementById('panel'), pTitle=document.getElementById('pTitle'),
+    pBody=document.getElementById('panelBody');
+var currentId=null;
+function isMobile(){return window.matchMedia('(max-width:768px)').matches;}
+
+function familyHtml(p){
+  if(!p.family||!p.family.length)return '<div class="empty">связи не зафиксированы</div>';
+  var KN={parent:'родитель',child:'ребёнок',spouse:'супруг(а)'};
+  return p.family.map(function(f){
+    var t=byId[f.id];
+    return '<span class="flink" data-goto="'+esc(f.id)+'">'+esc(t?t.name:f.id)+
+      ' <span style="color:#9aa0a6;font-size:12.5px">('+(KN[f.kind]||f.kind)+')</span></span>';
+  }).join('');
+}
+function cardHtml(p){
+  var h='';
+  /* 1. ФИО, годы, места, статус */
+  h+='<div class="sec">'+
+     '<span class="badge" style="background:'+color(p.status)+'">'+esc(statusRU(p.status))+'</span>'+
+     '<div class="meta"><b>'+esc(p.nameAsWritten||p.name)+'</b><br>'+
+     (yr(p)?'<span class="m2">'+esc(yr(p))+'</span><br>':'')+
+     (p.places?'<span class="m2">'+esc(p.places)+'</span>':'')+'</div></div>';
+  /* 2. Состав семьи */
+  h+='<div class="sec"><h4>Состав семьи</h4>'+familyHtml(p)+'</div>';
+  /* живые — только имя/год/связи/статус */
+  if(p.living){
+    h+='<div class="sec"><div class="empty">О персоне, живущей сейчас, показываются только имя, год и связи — остальные данные скрыты.</div></div>';
+    return h;
+  }
+  /* 3. Почему это наш родственник */
+  var cl=(p.claims||[]).map(function(id){return D.claims[id];}).filter(Boolean);
+  if(cl.length){
+    h+='<div class="sec"><h4>Почему это наш родственник</h4>';
+    cl.forEach(function(c){
+      h+='<div class="claim">'+esc(c.text)+
+         (c.rationale?'<div class="cf">Обоснование: '+esc(c.rationale)+'</div>':'')+
+         (c.confidence?'<div class="cf">Уверенность: '+esc(CONF_RU[c.confidence]||c.confidence)+
+           (c.status?' · '+esc(statusRU(c.status)):'')+'</div>':'')+
+         (c.next_action?'<div class="cna">Что дальше: '+esc(c.next_action)+'</div>':'')+
+         '</div>';
+    });
+    h+='</div>';
+  }
+  /* 4. Документы (артефакты из claims) */
+  var arts=(p.artifacts||[]).map(function(id){return {id:id,a:D.artifacts[id]};})
+    .filter(function(x){return x.a;});
+  if(arts.length){
+    h+='<div class="sec"><h4>Документы</h4>';
+    arts.forEach(function(x){
+      var a=x.a, url=a.url||'', isHttp=/^https?:\/\//i.test(url);
+      h+='<button class="art'+(isHttp?'':' local')+'" data-url="'+esc(isHttp?url:'')+'">'+
+         esc(a.title||x.id)+
+         (a.ref?'<span class="aref">Шифр: '+esc(a.ref)+'</span>':
+           (url?'<span class="aref">'+esc(url)+'</span>':''))+
+         '</button>';
+    });
+    h+='</div>';
+  }
+  /* 5. Фото */
+  var ph=(p.photos||[]).map(function(f){
+    for(var i=0;i<D.photos.length;i++) if(D.photos[i].file===f)return {i:i,p:D.photos[i]};
+    return null;
+  }).filter(Boolean);
+  if(ph.length){
+    h+='<div class="sec"><h4>Фото</h4><div class="thumbs">';
+    ph.forEach(function(x){
+      h+='<button class="thumb" data-ph="'+x.i+'"><img src="'+esc(x.p.file)+'" alt="" loading="lazy"></button>';
+    });
+    h+='</div></div>';
+  }
+  /* 6. Открытые вопросы */
+  var qs=p.questions||[];
+  if(qs.length){
+    h+='<div class="sec"><h4>Открытые вопросы</h4><ul class="qlist">'+
+       qs.map(function(q){return '<li>'+esc(q)+'</li>';}).join('')+'</ul></div>';
+  }
+  return h;
+}
+function openCard(id){
+  var p=byId[id];
+  if(!p)return;
+  currentId=id;
+  pTitle.textContent=p.nameAsWritten||p.name;
+  pBody.innerHTML=cardHtml(p);
+  panel.classList.add('open');
+  panel.classList.remove('tall');
+  document.querySelectorAll('.node.sel').forEach(function(n){n.classList.remove('sel');});
+  var n=nodesEl.querySelector('.node[data-id="'+id+'"]');
+  if(n)n.classList.add('sel');
+}
+function closeCard(){
+  panel.classList.remove('open','tall');
+  currentId=null;
+  document.querySelectorAll('.node.sel').forEach(function(n){n.classList.remove('sel');});
+}
+document.getElementById('panelClose').onclick=closeCard;
+pBody.addEventListener('click',function(ev){
+  var gt=ev.target.closest('[data-goto]');
+  if(gt){openCard(gt.dataset.goto);
+    var t=byId[gt.dataset.goto]; if(t)centerOn(t); return;}
+  var art=ev.target.closest('.art');
+  if(art&&art.dataset.url){window.open(art.dataset.url,'_blank','noopener');return;}
+  var th=ev.target.closest('.thumb');
+  if(th){openLightbox(parseInt(th.dataset.ph,10));}
+});
+/* мобилка: тап по «шапке»/гребню — развернуть, свайп вниз — закрыть */
+var grab=document.getElementById('grab');
+function toggleTall(){
+  if(isMobile())panel.classList.toggle('tall');
+}
+document.getElementById('panelHead').addEventListener('click',function(ev){
+  if(isMobile()&&ev.target.id!=='panelClose')toggleTall();
+});
+var swY=null;
+panel.addEventListener('touchstart',function(ev){
+  if(!isMobile())return;
+  swY=ev.touches[0].clientY;
+},{passive:true});
+panel.addEventListener('touchend',function(ev){
+  if(!isMobile()||swY==null)return;
+  var dy=ev.changedTouches[0].clientY-swY;
+  swY=null;
+  if(dy>70&&panel.classList.contains('open')){
+    if(panel.classList.contains('tall'))panel.classList.remove('tall');
+    else closeCard();
+  }else if(dy<-70){panel.classList.add('tall');}
+},{passive:true});
+
+/* ---------- лайтбокс ---------- */
+var lb=document.getElementById('lightbox'), lbImg=document.getElementById('lbImg'),
+    lbCap=document.getElementById('lbCap');
+var lbIdx=-1, lbList=[];
+function openLightbox(i){
+  lbList=D.photos;
+  lbIdx=i;
+  showLb();
+  lb.classList.add('open');
+}
+function showLb(){
+  var p=lbList[lbIdx];
+  if(!p)return;
+  lbImg.src=p.file;
+  lbCap.innerHTML=esc(p.caption||'без подписи')+
+    (p.who?'<span class="lw">'+esc(p.who)+'</span>':'')+
+    (p.approx?'<span class="lw">⚠ опознание предварительное</span>':'');
+}
+document.getElementById('lbClose').onclick=function(){lb.classList.remove('open');};
+document.getElementById('lbPrev').onclick=function(){lbIdx=(lbIdx-1+lbList.length)%lbList.length;showLb();};
+document.getElementById('lbNext').onclick=function(){lbIdx=(lbIdx+1)%lbList.length;showLb();};
+lb.addEventListener('click',function(ev){if(ev.target===lb)lb.classList.remove('open');});
+
+document.addEventListener('keydown',function(ev){
+  if(lb.classList.contains('open')){
+    if(ev.key==='Escape')lb.classList.remove('open');
+    else if(ev.key==='ArrowLeft')document.getElementById('lbPrev').click();
+    else if(ev.key==='ArrowRight')document.getElementById('lbNext').click();
+    return;
+  }
+  if(ev.key==='Escape'){
+    if(panel.classList.contains('open'))closeCard();
+    else if(document.activeElement===search){search.value='';runSearch();}
+  }
+});
+
+/* ---------- старт ---------- */
+fitAll();
+applyFilters();
+window.addEventListener('resize',function(){/* сохраняем текущий вид */});
+})();
+</script>
+</body>
+</html>
